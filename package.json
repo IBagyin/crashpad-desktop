@@ -1,6 +1,6 @@
 {
   "name": "crashpad-desktop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "CRASHPAD as a desktop app",
   "main": "main.js",
   "scripts": {
@@ -13,6 +13,7 @@
     "productName": "CRASHPAD",
     "files": [
       "main.js",
+      "preload.js",
       "icon.png"
     ],
     "afterPack": "scripts/adhoc-sign.js",

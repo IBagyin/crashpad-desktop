@@ -1,6 +1,9 @@
-const { app, BrowserWindow, session } = require("electron");
+const path = require("node:path");
+const { app, BrowserWindow, ipcMain, session } = require("electron");
 
-const APP_URL = "https://crash-pad.netlify.app";
+// CRASHPAD_URL points a development build at a local copy of the site.
+const APP_URL = process.env.CRASHPAD_URL || "https://crash-pad.netlify.app";
+const APP_ORIGIN = new URL(APP_URL).origin;
 const isMac = process.platform === "darwin";
 
 // The site draws its own header, so the native title bar is hidden and the
@@ -31,7 +34,7 @@ function createWindow() {
           titleBarOverlay: { color: "#000000", symbolColor: "#ffffff", height: 40 },
           autoHideMenuBar: true,
         }),
-    webPreferences: { backgroundThrottling: false },
+    webPreferences: { backgroundThrottling: false, preload: path.join(__dirname, "preload.js") },
   });
   win.loadURL(APP_URL);
   win.webContents.on("did-finish-load", () => win.webContents.insertCSS(CSS));
@@ -40,9 +43,85 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   // Same for ad redirects that try to navigate the whole window away.
   win.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith(APP_URL)) event.preventDefault();
+    if (!url.startsWith(APP_ORIGIN)) event.preventDefault();
   });
 }
+
+// ---- The player bridge ----
+// The film plays in a frame of another site, nested inside another one, so
+// the page can't touch it; the app can. This runs in the frame that holds
+// the <video>: it reports where the video is and what you did to it (play,
+// pause, seek, as events), and plays, pauses or seeks it on request. What it
+// was asked to do itself isn't reported back as something you did.
+const PLAYER_COMMANDS = new Set(["state", "play", "pause", "seek"]);
+
+function playerScript(command, value) {
+  return `(() => {
+    const find = (root) => {
+      const found = root.querySelector("video");
+      if (found) return found;
+      for (const el of root.querySelectorAll("*")) {
+        if (el.shadowRoot) {
+          const inner = find(el.shadowRoot);
+          if (inner) return inner;
+        }
+      }
+      return null;
+    };
+    const video = find(document);
+    if (!video) return null;
+    let cp = window.__crashpad;
+    if (!cp || cp.video !== video) {
+      cp = window.__crashpad = { video, events: [], ignore: { play: 0, pause: 0, seeked: 0 } };
+      for (const type of ["play", "pause", "seeked"]) {
+        video.addEventListener(type, () => {
+          if (cp.ignore[type] > Date.now()) {
+            cp.ignore[type] = 0;
+            return;
+          }
+          cp.events.push({ type, time: video.currentTime, at: Date.now() });
+          if (cp.events.length > 30) cp.events.shift();
+        });
+      }
+    }
+    const command = ${JSON.stringify(command)};
+    const value = ${JSON.stringify(value)};
+    if (command === "play" && video.paused) {
+      cp.ignore.play = Date.now() + 3000;
+      video.play().catch(() => {});
+    } else if (command === "pause" && !video.paused) {
+      cp.ignore.pause = Date.now() + 3000;
+      video.pause();
+    } else if (command === "seek" && Number.isFinite(value) && value >= 0) {
+      cp.ignore.seeked = Date.now() + 8000;
+      video.currentTime = value;
+    }
+    return {
+      time: video.currentTime,
+      duration: Number.isFinite(video.duration) ? video.duration : 0,
+      paused: video.paused,
+      events: cp.events.splice(0),
+    };
+  })()`;
+}
+
+ipcMain.handle("crashpad:player", async (event, command, value) => {
+  if (!PLAYER_COMMANDS.has(command)) return null;
+  // Only CRASHPAD itself may drive the player.
+  if (!event.senderFrame || !event.senderFrame.url.startsWith(APP_ORIGIN)) return null;
+  const top = event.sender.mainFrame;
+  const script = playerScript(command, command === "seek" ? Number(value) : null);
+  for (const frame of top.framesInSubtree) {
+    if (frame === top) continue;
+    try {
+      const result = await frame.executeJavaScript(script);
+      if (result) return result;
+    } catch {
+      // A frame mid-navigation or gone: try the next one.
+    }
+  }
+  return null;
+});
 
 app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(true));

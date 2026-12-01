@@ -2,6 +2,8 @@
 
 A desktop window for [crash-pad.netlify.app](https://crash-pad.netlify.app) — no browser bars, popups blocked. It always loads the live site, so it never needs updating for site changes.
 
+Since 1.1.0 the app can also reach the embedded player (read, play, pause, seek), which a browser never allows: that's what keeps **Watch together** in step on everyone's player.
+
 ## Download
 
 - **Mac (Apple Silicon — M1 and newer):** [CRASHPAD-mac-arm64.dmg](https://github.com/IBagyin/crashpad-desktop/releases/latest/download/CRASHPAD-mac-arm64.dmg)
