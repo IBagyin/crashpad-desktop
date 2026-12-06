@@ -4,6 +4,15 @@ const { app, BrowserWindow, ipcMain, session } = require("electron");
 // CRASHPAD_URL points a development build at a local copy of the site.
 const APP_URL = process.env.CRASHPAD_URL || "https://crash-pad.netlify.app";
 const APP_ORIGIN = new URL(APP_URL).origin;
+// Whether an address is CRASHPAD itself: the exact origin, so a lookalike such
+// as crash-pad.netlify.app.example.com doesn't pass.
+const isApp = (url) => {
+  try {
+    return new URL(url).origin === APP_ORIGIN;
+  } catch {
+    return false;
+  }
+};
 const isMac = process.platform === "darwin";
 
 // The site draws its own header, so the native title bar is hidden and the
@@ -43,7 +52,7 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   // Same for ad redirects that try to navigate the whole window away.
   win.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith(APP_ORIGIN)) event.preventDefault();
+    if (!isApp(url)) event.preventDefault();
   });
 }
 
@@ -108,7 +117,7 @@ function playerScript(command, value) {
 ipcMain.handle("crashpad:player", async (event, command, value) => {
   if (!PLAYER_COMMANDS.has(command)) return null;
   // Only CRASHPAD itself may drive the player.
-  if (!event.senderFrame || !event.senderFrame.url.startsWith(APP_ORIGIN)) return null;
+  if (!event.senderFrame || !isApp(event.senderFrame.url)) return null;
   const top = event.sender.mainFrame;
   const script = playerScript(command, command === "seek" ? Number(value) : null);
   for (const frame of top.framesInSubtree) {
@@ -123,8 +132,20 @@ ipcMain.handle("crashpad:player", async (event, command, value) => {
   return null;
 });
 
+// What pages may use. Any page (the player included) may go full screen;
+// CRASHPAD itself may also copy to the clipboard (invite links). Nothing gets
+// the camera, microphone, location, notifications or anything else, so the
+// embedded players and their ads can't ask for them either.
+function allowed(permission, url) {
+  if (permission === "fullscreen") return true;
+  return permission === "clipboard-sanitized-write" && isApp(url);
+}
+
 app.whenReady().then(() => {
-  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(true));
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) =>
+    cb(allowed(permission, details.requestingUrl)),
+  );
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => allowed(permission, origin));
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
