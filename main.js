@@ -64,7 +64,26 @@ function createWindow() {
       win.setFullScreen(false);
     }
   });
+  // The page hears when the window goes full screen or leaves it, however
+  // that happened (its own button, Esc, the green button, the film's frame).
+  win.on("enter-full-screen", () => win.webContents.send("crashpad:fullscreen", true));
+  win.on("leave-full-screen", () => win.webContents.send("crashpad:fullscreen", false));
 }
+
+// ---- Full screen for the player ----
+// The site asks the app to take the whole window full screen, rather than
+// one element of the page: leaving that is always one call away, where the
+// page's own full screen (an element's, inside the window's) could get stuck
+// when the film's frame went full screen on top of it and came back.
+ipcMain.handle("crashpad:window", (event, command, value) => {
+  if (!event.senderFrame || !isApp(event.senderFrame.url)) return null;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) return null;
+  if (command === "fullscreen") win.setFullScreen(!!value);
+  else if (command !== "isFullscreen") return null;
+  return command === "fullscreen" ? !!value : win.isFullScreen();
+});
+
 
 // ---- The player bridge ----
 // The film plays in a frame of another site, nested inside another one, so
