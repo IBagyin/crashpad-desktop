@@ -54,6 +54,16 @@ function createWindow() {
   win.webContents.on("will-navigate", (event, url) => {
     if (!isApp(url)) event.preventDefault();
   });
+  // Esc leaves full screen, as in a browser. Electron has no such key of its
+  // own, and a page can't hear Esc pressed while the film's frame has the
+  // focus, so the player would stay full screen with no way out. Leaving the
+  // window's full screen also ends the page's (the film's and the player's).
+  win.webContents.on("before-input-event", (event, input) => {
+    if (input.type === "keyDown" && input.key === "Escape" && win.isFullScreen()) {
+      event.preventDefault();
+      win.setFullScreen(false);
+    }
+  });
 }
 
 // ---- The player bridge ----
